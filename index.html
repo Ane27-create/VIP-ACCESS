@@ -168,7 +168,30 @@ async function loadInvitationsAdmin(){
  const panel=host.querySelector('#invitationPanel');
  const showDesign=()=>{panel.innerHTML=`<div class="editor-page"><div class="category">DISEÑO DE INVITACIÓN</div><h3>Crear invitación VIP</h3><div class="field"><label>Nombre de la invitación</label><input id="invTitle" maxlength="90" placeholder="Ej. Invitación especial VIP"></div><div class="field"><label>Mensaje principal</label><textarea id="invMessage" maxlength="600" placeholder="Te invitamos a formar parte de una experiencia exclusiva…"></textarea></div><div class="split"><div class="field"><label>Nombre del evento (opcional)</label><input id="invEvent" maxlength="100" placeholder="Evento especial"></div><div class="field"><label>Fecha de expiración (opcional)</label><input id="invExpiry" type="date"></div></div><div class="field"><label>Cantidad de usos</label><input id="invUses" type="number" min="1" max="500" value="1"></div><div class="editor-actions"><button class="btn primary" id="invPreview">Vista previa</button><button class="btn" id="invSave">Guardar diseño</button></div><div id="invDesignPreview" class="note" style="margin-top:14px"></div><p class="note" id="invDesignMsg">El diseño se podrá guardar en la base de datos cuando conectemos las rutas de Invitaciones VIP al Worker.</p></div>`;
   $('#invPreview').onclick=()=>{$('#invDesignPreview').innerHTML=`<div class="admin-welcome"><span class="admin-welcome-label">VIP ACCESS · INVITACIÓN</span><strong>${esc($('#invTitle').value.trim()||'Invitación VIP')}</strong><span>${esc($('#invMessage').value.trim()||'Tu invitación exclusiva aparecerá aquí.')}</span>${$('#invEvent').value.trim()?`<p>${esc($('#invEvent').value.trim())}</p>`:''}</div>`};
-  $('#invSave').onclick=()=>{$('#invDesignMsg').textContent='Diseño preparado. La publicación y el almacenamiento quedarán habilitados al conectar el Worker y la tabla D1 de invitaciones.'};
+  $('#invSave').onclick=async()=>{
+   const button=$('#invSave'),msg=$('#invDesignMsg');
+   const title=$('#invTitle').value.trim(),message=$('#invMessage').value.trim();
+   if(!title||!message){msg.textContent='Completa el nombre y el mensaje de la invitación antes de guardar.';return}
+   const maxUses=Math.max(1,Math.min(500,Number($('#invUses').value)||1));
+   const payload={
+    title,
+    message,
+    event:$('#invEvent').value.trim(),
+    expires_at:$('#invExpiry').value||null,
+    max_uses:maxUses
+   };
+   button.disabled=true;button.textContent='Guardando…';msg.textContent='Conectando con VIP ACCESS…';
+   try{
+    const result=await api('/api/admin/invitations',{method:'POST',body:JSON.stringify(payload)});
+    const code=result.code||result.invitation?.code||'Generado';
+    const url=result.url||result.invitation?.url||'';
+    msg.textContent='Invitación guardada correctamente. Código: '+code+(url?' · Enlace: '+url:'');
+    button.textContent='Guardado';
+   }catch(error){
+    msg.textContent='No se pudo guardar: '+error.message;
+    button.textContent='Guardar diseño';
+   }finally{button.disabled=false}
+  };
  };
  const showRequests=async()=>{panel.innerHTML='<div class="editor-page"><div class="category">SOLICITUDES</div><h3>Solicitudes de acceso</h3><p class="note">Cargando solicitudes…</p></div>';try{const d=await api('/api/admin/invitations/requests');const rows=d.requests||[];panel.innerHTML=`<div class="editor-page"><div class="category">SOLICITUDES</div><h3>Solicitudes recibidas</h3>${rows.length?rows.map(x=>`<article class="editor-page"><div class="meta">${esc(x.created_at||'Fecha no disponible')} · ${esc(x.status||'Pendiente')}</div><h4>${esc(x.name||'Sin nombre')}</h4><p>${esc(x.username||x.avakin_name||'')}</p><p>${esc(x.message||'Sin mensaje')}</p><div class="editor-actions"><button class="btn primary" data-inv-approve="${Number(x.id)}">Aprobar</button><button class="btn subtle" data-inv-reject="${Number(x.id)}">Rechazar</button></div></article>`).join(''):'<p class="empty">No hay solicitudes pendientes.</p>'}</div>`;panel.querySelectorAll('[data-inv-approve]').forEach(b=>b.onclick=()=>updateRequest(b.dataset.invApprove,'approved'));panel.querySelectorAll('[data-inv-reject]').forEach(b=>b.onclick=()=>updateRequest(b.dataset.invReject,'rejected'));}catch(e){panel.innerHTML=`<div class="editor-page"><div class="category">SOLICITUDES</div><h3>Solicitudes de acceso</h3><p class="note">${esc(e.message)}</p><p class="note">Esta sección necesita que el Worker implemente GET /api/admin/invitations/requests.</p></div>`}};
  const updateRequest=async(id,status)=>{try{await api('/api/admin/invitations/requests/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify({status})});showRequests()}catch(e){alert('No se pudo actualizar: '+e.message)}};
