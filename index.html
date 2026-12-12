@@ -193,8 +193,44 @@ async function loadInvitationsAdmin(){
    }finally{button.disabled=false}
   };
  };
- const showRequests=async()=>{panel.innerHTML='<div class="editor-page"><div class="category">SOLICITUDES</div><h3>Solicitudes de acceso</h3><p class="note">Cargando solicitudes…</p></div>';try{const d=await api('/api/admin/invitations/requests');const rows=d.requests||[];panel.innerHTML=`<div class="editor-page"><div class="category">SOLICITUDES</div><h3>Solicitudes recibidas</h3>${rows.length?rows.map(x=>`<article class="editor-page"><div class="meta">${esc(x.created_at||'Fecha no disponible')} · ${esc(x.status||'Pendiente')}</div><h4>${esc(x.name||'Sin nombre')}</h4><p>${esc(x.username||x.avakin_name||'')}</p><p>${esc(x.message||'Sin mensaje')}</p><div class="editor-actions"><button type="button" class="btn primary" data-inv-approve="${Number(x.id)}">Aprobar</button><button type="button" class="btn subtle" data-inv-reject="${Number(x.id)}">Rechazar</button></div></article>`).join(''):'<p class="empty">No hay solicitudes pendientes.</p>'}</div>`;panel.querySelectorAll('[data-inv-approve]').forEach(b=>b.addEventListener('click',e=>{e.preventDefault();updateRequest(b.dataset.invApprove,'approved',b)}));panel.querySelectorAll('[data-inv-reject]').forEach(b=>b.addEventListener('click',e=>{e.preventDefault();updateRequest(b.dataset.invReject,'rejected',b)}));}catch(e){panel.innerHTML=`<div class="editor-page"><div class="category">SOLICITUDES</div><h3>Solicitudes de acceso</h3><p class="note">${esc(e.message)}</p><p class="note">Esta sección necesita que el Worker implemente GET /api/admin/invitations/requests.</p></div>`}};
- const updateRequest=async(id,status,button)=>{if(!id||!['approved','rejected'].includes(status))return;const original=button?.textContent;if(button){button.disabled=true;button.textContent='Procesando…'}let notice=panel.querySelector('#invRequestNotice');if(!notice){notice=document.createElement('p');notice.id='invRequestNotice';notice.className='note';panel.prepend(notice)}notice.textContent=status==='approved'?'Aprobando solicitud…':'Rechazando solicitud…';try{const result=await api('/api/admin/invitations/requests/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify({status})});notice.textContent=result.status==='approved'?'Solicitud aprobada correctamente.':'Solicitud rechazada correctamente.';await showRequests()}catch(e){notice.textContent='No se pudo actualizar la solicitud: '+e.message;if(button){button.disabled=false;button.textContent=original|| (status==='approved'?'Aprobar':'Rechazar')}}};
+ const showRequests=async(message='')=>{
+  panel.innerHTML='<div class="editor-page"><div class="category">SOLICITUDES</div><h3>Solicitudes de acceso</h3><p class="note">Cargando solicitudes…</p></div>';
+  try{
+   const d=await api('/api/admin/invitations/requests');
+   const rows=Array.isArray(d.requests)?d.requests:[];
+   panel.innerHTML=`<div class="editor-page"><div class="category">SOLICITUDES</div><h3>Solicitudes recibidas</h3>${message?`<p class="note" id="invRequestNotice" role="status">${esc(message)}</p>`:''}${rows.length?rows.map(x=>{
+    const id=Number(x.id), status=String(x.status||'pending').toLowerCase();
+    const pending=status==='pending';
+    return `<article class="editor-page"><div class="meta">${esc(x.created_at||'Fecha no disponible')} · ${esc(status==='approved'?'Aprobada':status==='rejected'?'Rechazada':'Pendiente')}</div><h4>${esc(x.name||'Sin nombre')}</h4><p>${esc(x.username||x.avakin_name||'')}</p><p>${esc(x.message||'Sin mensaje')}</p><div class="editor-actions">${pending?`<button type="button" class="btn primary" data-inv-approve="${id}">Aprobar</button><button type="button" class="btn subtle" data-inv-reject="${id}">Rechazar</button>`:'<span class="note">Solicitud procesada</span>'}</div></article>`;
+   }).join(''):'<p class="empty">No hay solicitudes recibidas.</p>'}</div>`;
+  }catch(e){
+   panel.innerHTML=`<div class="editor-page"><div class="category">SOLICITUDES</div><h3>Solicitudes de acceso</h3><p class="note" role="alert">${esc(e.message)}</p><p class="note">No se pudo cargar la lista desde el servidor. Comprueba que el Worker publicado tenga la ruta GET /api/admin/invitations/requests.</p></div>`;
+  }
+ };
+ const updateRequest=async(id,status,button)=>{
+  if(!id||!/^\d+$/.test(String(id))||!['approved','rejected'].includes(status))return;
+  if(button?.disabled)return;
+  const buttons=panel.querySelectorAll(`[data-inv-approve="${id}"],[data-inv-reject="${id}"]`);
+  buttons.forEach(b=>{b.disabled=true;b.setAttribute('aria-busy','true')});
+  let notice=panel.querySelector('#invRequestNotice');
+  if(!notice){notice=document.createElement('p');notice.id='invRequestNotice';notice.className='note';notice.setAttribute('role','status');panel.querySelector('.editor-page')?.prepend(notice)}
+  notice.textContent=status==='approved'?'Enviando aprobación…':'Enviando rechazo…';
+  try{
+   const result=await api('/api/admin/invitations/requests/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify({status})});
+   if(!result||result.ok!==true||result.status!==status)throw new Error('El servidor no confirmó el cambio de estado.');
+   await showRequests(status==='approved'?'Solicitud aprobada correctamente.':'Solicitud rechazada correctamente.');
+  }catch(e){
+   notice=panel.querySelector('#invRequestNotice');
+   if(notice)notice.textContent='No se pudo actualizar la solicitud: '+e.message;
+   buttons.forEach(b=>{b.disabled=false;b.removeAttribute('aria-busy')});
+  }
+ };
+ panel.addEventListener('click',e=>{
+  const approve=e.target.closest('[data-inv-approve]');
+  const reject=e.target.closest('[data-inv-reject]');
+  if(approve&&panel.contains(approve)){e.preventDefault();e.stopPropagation();updateRequest(approve.dataset.invApprove,'approved',approve)}
+  else if(reject&&panel.contains(reject)){e.preventDefault();e.stopPropagation();updateRequest(reject.dataset.invReject,'rejected',reject)}
+ });
  const showCodes=async()=>{panel.innerHTML='<div class="editor-page"><div class="category">CÓDIGOS QR</div><h3>Invitaciones aprobadas</h3><p class="note">Cargando códigos…</p></div>';try{const d=await api('/api/admin/invitations');const rows=d.invitations||[];panel.innerHTML=`<div class="editor-page"><div class="category">CÓDIGOS QR</div><h3>Invitaciones y accesos</h3>${rows.length?rows.map(x=>`<article class="editor-page"><h4>${esc(x.title||'Invitación VIP')}</h4><p class="note">Código: <b>${esc(x.code||'Pendiente')}</b> · Estado: ${esc(x.status||'Activo')}</p>${x.url?`<p><a href="${esc(x.url)}" target="_blank" rel="noopener">Abrir invitación</a></p><img alt="Código QR de invitación" loading="lazy" width="180" height="180" src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(x.url)}">`: '<p class="note">El QR aparecerá cuando exista un enlace de invitación.</p>'}</article>`).join(''):'<p class="empty">Todavía no hay invitaciones generadas.</p>'}</div>`}catch(e){panel.innerHTML=`<div class="editor-page"><div class="category">CÓDIGOS QR</div><h3>Invitaciones aprobadas</h3><p class="note">${esc(e.message)}</p><p class="note">Esta sección necesita que el Worker implemente GET /api/admin/invitations y genere los enlaces únicos.</p></div>`}};
  $('#invShowDesign').onclick=showDesign;$('#invShowRequests').onclick=showRequests;$('#invShowCodes').onclick=showCodes;$('#backInvitations').onclick=editorShell;showDesign();
 }
